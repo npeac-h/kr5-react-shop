@@ -38,6 +38,22 @@ export async function getProducts(filters = {}) {
   return filtered;
 }
 
+export async function getProductById(productId) {
+  if (API_BASE) {
+    try {
+      const res = await fetch(`${API_BASE}/api/products/${encodeURIComponent(productId)}`);
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // Fallback к локальному каталогу
+    }
+  }
+
+  const items = await getProducts();
+  return items.find((item) => String(item.id) === String(productId)) || null;
+}
+
 export function calculateCartFallback({ items = [], promoCode = "", bundleDiscount = false }) {
   const subtotal = items.reduce(
     (sum, item) => sum + Math.max(0, Number(item.price) || 0) * Math.max(0, Number(item.quantity) || 0),
@@ -81,4 +97,30 @@ export async function calculateCart(payload) {
   } catch {
     return calculateCartFallback(payload);
   }
+}
+
+export async function submitOrder(orderPayload) {
+  if (API_BASE) {
+    try {
+      const res = await fetch(`${API_BASE}/api/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(orderPayload),
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // Fallback для статического деплоя без запущенного бэкенда
+    }
+  }
+
+  const orderNumber = `TPL-${Date.now().toString().slice(-6)}`;
+  return {
+    id: orderNumber,
+    orderNumber,
+    status: "accepted",
+    createdAt: new Date().toISOString(),
+    ...orderPayload,
+  };
 }
