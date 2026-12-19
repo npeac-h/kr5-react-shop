@@ -3,105 +3,155 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
 )
 
 type Product struct {
-	ID          int     `json:"id"`
-	Title       string  `json:"title"`
-	Category    string  `json:"category"`
-	Price       int     `json:"price"`
-	OldPrice    *int    `json:"oldPrice"`
-	Badge       *string `json:"badge"`
-	Rating      float64 `json:"rating"`
-	Spec        string  `json:"spec"`
-	InStock     bool    `json:"inStock"`
-	Image       string  `json:"image"`
-	Description string  `json:"description"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Category    string `json:"category"`
+	Description string `json:"description"`
+	Price       int    `json:"price"`
+	OldPrice    int    `json:"oldPrice,omitempty"`
+	Badge       string `json:"badge,omitempty"`
+	Image       string `json:"image,omitempty"`
+	InStock     bool   `json:"inStock"`
 }
 
-type OrderItem struct {
-	ProductID int    `json:"productId"`
-	Title     string `json:"title"`
-	Price     int    `json:"price"`
-	Quantity  int    `json:"quantity"`
+type CartInputItem struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Category string `json:"category"`
+	Price    int    `json:"price"`
+	Quantity int    `json:"quantity"`
 }
 
-type OrderRequest struct {
-	CustomerName string      `json:"customerName"`
-	Phone        string      `json:"phone"`
-	Email        string      `json:"email"`
-	Comment      string      `json:"comment"`
-	Agreed       bool        `json:"agreed"`
-	Items        []OrderItem `json:"items"`
+type CalculateCartRequest struct {
+	Items          []CartInputItem `json:"items"`
+	PromoCode      string          `json:"promoCode"`
+	BundleDiscount bool            `json:"bundleDiscount"`
 }
 
-type OrderRecord struct {
-	ID           int         `json:"id"`
-	CustomerName string      `json:"customerName"`
-	Phone        string      `json:"phone"`
-	Email        string      `json:"email"`
-	Comment      string      `json:"comment"`
-	Items        []OrderItem `json:"items"`
-	TotalAmount  int         `json:"totalAmount"`
-	CreatedAt    string      `json:"createdAt"`
+type CalculateCartResponse struct {
+	Subtotal         int    `json:"subtotal"`
+	PromoDiscount    int    `json:"promoDiscount"`
+	BundleDiscount   int    `json:"bundleDiscount"`
+	DeliveryFee      int    `json:"deliveryFee"`
+	FreeDelivery     bool   `json:"freeDelivery"`
+	FreeDeliveryLeft int    `json:"freeDeliveryLeft"`
+	Total            int    `json:"total"`
+	AppliedPromo     string `json:"appliedPromo,omitempty"`
 }
 
-var (
-	mu       sync.RWMutex
-	products []Product
-	orders   []OrderRecord
-)
-
-func loadProducts() ([]Product, error) {
-	candidates := []string{
-		filepath.Join("..", "public", "products.json"),
-		filepath.Join("public", "products.json"),
+// CalculateCart — доменная функция подсчёта корзины, скидок и доставки.
+func CalculateCart(req CalculateCartRequest) CalculateCartResponse {
+	subtotal := 0
+	for _, item := range req.Items {
+		qty := item.Quantity
+		if qty < 0 {
+			qty = 0
+		}
+		price := item.Price
+		if price < 0 {
+			price = 0
+		}
+		subtotal += price * qty
 	}
-	for _, p := range candidates {
-		data, err := os.ReadFile(p)
-		if err == nil {
-			var list []Product
-			if err := json.Unmarshal(data, &list); err == nil {
-				return list, nil
+
+	bundleDiscount := 0
+	if req.BundleDiscount && subtotal > 0 {
+		bundleDiscount = (subtotal * 10) / 100
+	}
+
+	promo := strings.ToUpper(strings.TrimSpace(req.PromoCode))
+	promoDiscount := 0
+	appliedPromo := ""
+	if promo == "HOME10" && subtotal > 0 {
+		promoDiscount = ((subtotal - bundleDiscount) * 10) / 100
+		appliedPromo = "HOME10"
+	}
+
+	discountedSubtotal := subtotal - bundleDiscount - promoDiscount
+	if discountedSubtotal < 0 {
+		discountedSubtotal = 0
+	}
+
+	const freeDeliveryThreshold = 3000
+	const standardDeliveryFee = 350
+
+	freeDelivery := discountedSubtotal >= freeDeliveryThreshold || discountedSubtotal == 0
+	deliveryFee := 0
+	freeDeliveryLeft := 0
+	if !freeDelivery {
+		deliveryFee = standardDeliveryFee
+		freeDeliveryLeft = freeDeliveryThreshold - discountedSubtotal
+	}
+
+	return CalculateCartResponse{
+		Subtotal:         subtotal,
+		PromoDiscount:    promoDiscount,
+		BundleDiscount:   bundleDiscount,
+		DeliveryFee:      deliveryFee,
+		FreeDelivery:     freeDelivery,
+		FreeDeliveryLeft: freeDeliveryLeft,
+		Total:            discountedSubtotal + deliveryFee,
+		AppliedPromo:     appliedPromo,
+	}
+}
+
+type SearchCatalogParams struct {
+	Query       string
+	Category    string
+	OnlyInStock bool
+	Sort        string // "price_asc" | "price_desc" | "default"
+}
+
+// SearchCatalog — доменная функция поиска и фильтрации товаров каталога.
+func SearchCatalog(products []Product, params SearchCatalogParams) []Product {
+	q := strings.ToLower(strings.TrimSpace(params.Query))
+	cat := strings.TrimSpace(params.Category)
+
+	result := make([]Product, 0, len(products))
+	for _, p := range products {
+		if cat != "" && !strings.EqualFold(cat, "Все") && !strings.EqualFold(p.Category, cat) {
+			continue
+		}
+		if params.OnlyInStock && !p.InStock {
+			continue
+		}
+		if q != "" {
+			haystack := strings.ToLower(p.Title + " " + p.Category + " " + p.Description)
+			if !strings.Contains(haystack, q) {
+				continue
 			}
 		}
+		result = append(result, p)
 	}
-	return nil, errors.New("products.json not found")
+
+	switch params.Sort {
+	case "price_asc":
+		sort.Slice(result, func(i, j int) bool { return result[i].Price < result[j].Price })
+	case "price_desc":
+		sort.Slice(result, func(i, j int) bool { return result[i].Price > result[j].Price })
+	}
+
+	return result
 }
 
-func saveOrdersToFile() {
-	data, err := json.MarshalIndent(orders, "", "  ")
+func loadCatalog(path string) ([]Product, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		log.Println("Ошибка сериализации заказов:", err)
-		return
+		return nil, err
 	}
-	if err := os.WriteFile("orders.json", data, 0644); err != nil {
-		log.Println("Ошибка сохранения orders.json:", err)
+	var items []Product
+	if err := json.Unmarshal(data, &items); err != nil {
+		return nil, err
 	}
-}
-
-func withCORS(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next(w, r)
-	}
+	return items, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -110,149 +160,70 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-func handleProducts(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Метод не поддерживается"})
-		return
-	}
-
-	query := r.URL.Query()
-	search := strings.TrimSpace(strings.ToLower(query.Get("search")))
-	category := strings.TrimSpace(query.Get("category"))
-	sortBy := strings.TrimSpace(query.Get("sort"))
-
-	mu.RLock()
-	filtered := make([]Product, 0, len(products))
-	for _, p := range products {
-		if category != "" && category != "Все" && !strings.EqualFold(p.Category, category) {
-			continue
-		}
-		if search != "" && !strings.Contains(strings.ToLower(p.Title), search) {
-			continue
-		}
-		filtered = append(filtered, p)
-	}
-	mu.RUnlock()
-
-	switch sortBy {
-	case "price-asc":
-		sort.Slice(filtered, func(i, j int) bool { return filtered[i].Price < filtered[j].Price })
-	case "price-desc":
-		sort.Slice(filtered, func(i, j int) bool { return filtered[i].Price > filtered[j].Price })
-	case "title-asc":
-		sort.Slice(filtered, func(i, j int) bool { return filtered[i].Title < filtered[j].Title })
-	}
-
-	writeJSON(w, http.StatusOK, filtered)
-}
-
-func handleProductByID(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Метод не поддерживается"})
-		return
-	}
-
-	idStr := strings.TrimPrefix(r.URL.Path, "/api/products/")
-	id, err := strconv.Atoi(idStr)
-	if err != nil || id <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Некорректный ID товара"})
-		return
-	}
-
-	mu.RLock()
-	defer mu.RUnlock()
-	for _, p := range products {
-		if p.ID == id {
-			writeJSON(w, http.StatusOK, p)
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-	}
-
-	writeJSON(w, http.StatusNotFound, map[string]string{"error": "Товар не найден"})
-}
-
-func validateOrder(req OrderRequest) map[string]string {
-	errs := make(map[string]string)
-	if strings.TrimSpace(req.CustomerName) == "" {
-		errs["customerName"] = "Укажите имя"
-	}
-	if strings.TrimSpace(req.Phone) == "" {
-		errs["phone"] = "Укажите телефон"
-	}
-	if strings.TrimSpace(req.Email) == "" || !strings.Contains(req.Email, "@") {
-		errs["email"] = "Укажите корректный email"
-	}
-	if !req.Agreed {
-		errs["agreed"] = "Необходимо согласие на обработку данных"
-	}
-	return errs
-}
-
-func handleOrders(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		mu.RLock()
-		defer mu.RUnlock()
-		writeJSON(w, http.StatusOK, orders)
-	case http.MethodPost:
-		var req OrderRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Некорректный JSON"})
-			return
-		}
-
-		if fieldErrors := validateOrder(req); len(fieldErrors) > 0 {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-				"error":  "Ошибка валидации данных",
-				"fields": fieldErrors,
-			})
-			return
-		}
-
-		total := 0
-		for _, item := range req.Items {
-			qty := item.Quantity
-			if qty < 1 {
-				qty = 1
-			}
-			total += item.Price * qty
-		}
-
-		mu.Lock()
-		record := OrderRecord{
-			ID:           len(orders) + 1,
-			CustomerName: strings.TrimSpace(req.CustomerName),
-			Phone:        strings.TrimSpace(req.Phone),
-			Email:        strings.TrimSpace(req.Email),
-			Comment:      strings.TrimSpace(req.Comment),
-			Items:        req.Items,
-			TotalAmount:  total,
-			CreatedAt:    time.Now().Format(time.RFC3339),
-		}
-		orders = append(orders, record)
-		saveOrdersToFile()
-		mu.Unlock()
-
-		writeJSON(w, http.StatusCreated, record)
-	default:
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Метод не поддерживается"})
-	}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func main() {
-	loaded, err := loadProducts()
-	if err != nil {
-		log.Fatal("Не удалось загрузить товары:", err)
+	catalogPath := os.Getenv("CATALOG_PATH")
+	if catalogPath == "" {
+		catalogPath = "products.json"
 	}
-	products = loaded
 
-	http.HandleFunc("/api/products", withCORS(handleProducts))
-	http.HandleFunc("/api/products/", withCORS(handleProductByID))
-	http.HandleFunc("/api/orders", withCORS(handleOrders))
+	mux := http.NewServeMux()
 
-	port := ":8080"
-	fmt.Printf("Go backend запущен на http://localhost%s\n", port)
-	if err := http.ListenAndServe(port, nil); err != nil {
-		log.Fatal(err)
+	mux.HandleFunc("/api/products", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		products, err := loadCatalog(catalogPath)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load catalog"})
+			return
+		}
+
+		q := r.URL.Query()
+		filtered := SearchCatalog(products, SearchCatalogParams{
+			Query:       q.Get("search"),
+			Category:    q.Get("category"),
+			OnlyInStock: q.Get("inStock") == "true",
+			Sort:        q.Get("sort"),
+		})
+		writeJSON(w, http.StatusOK, filtered)
+	})
+
+	mux.HandleFunc("/api/cart/calculate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		var req CalculateCartRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		if req.Items == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": errors.New("items required").Error()})
+			return
+		}
+		res := CalculateCart(req)
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		addr = ":8080"
 	}
+	log.Printf("Teplo Go API listening on %s", addr)
+	log.Fatal(http.ListenAndServe(addr, withCORS(mux)))
 }

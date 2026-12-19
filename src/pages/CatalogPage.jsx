@@ -1,28 +1,41 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { getProducts } from "../api/productsApi";
-import { getCategories } from "../utils/productUtils";
-import CatalogControls from "../components/CatalogControls";
 import ProductList from "../components/ProductList";
 
-export default function CatalogPage({ onAddToCart }) {
-  const [allProducts, setAllProducts] = useState([]);
+export default function CatalogPage({
+  onAddToCart,
+  onQuickView,
+  onToggleCompare,
+  onToggleFavorite,
+  favorites,
+  compareItems,
+}) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialQuery = searchParams.get("search") || "";
+
   const [products, setProducts] = useState([]);
-  const [search, setSearch] = useState("");
+  const [categories, setCategories] = useState(["Все"]);
+  const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState("Все");
-  const [sort, setSort] = useState("");
+  const [onlyInStock, setOnlyInStock] = useState(false);
+  const [sort, setSort] = useState("default");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    setQuery(searchParams.get("search") || "");
+  }, [searchParams]);
+
+  useEffect(() => {
     let active = true;
     getProducts()
-      .then((items) => {
+      .then((all) => {
         if (!active) return;
-        setAllProducts(items);
+        const unique = Array.from(new Set(all.map((p) => p.category).filter(Boolean)));
+        setCategories(["Все", ...unique]);
       })
-      .catch(() => {
-        // Категории подтянутся при фильтрации
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -31,7 +44,7 @@ export default function CatalogPage({ onAddToCart }) {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    getProducts({ search, category, sort })
+    getProducts({ search: query, category, inStock: onlyInStock, sort })
       .then((items) => {
         if (!active) return;
         setProducts(items);
@@ -39,7 +52,7 @@ export default function CatalogPage({ onAddToCart }) {
       })
       .catch((err) => {
         if (!active) return;
-        setError(err.message || "Не удалось загрузить каталог");
+        setError(err.message || "Ошибка загрузки каталога");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -48,38 +61,72 @@ export default function CatalogPage({ onAddToCart }) {
     return () => {
       active = false;
     };
-  }, [search, category, sort]);
+  }, [query, category, onlyInStock, sort]);
 
-  const categories = getCategories(allProducts.length ? allProducts : products);
-
-  const handleReset = () => {
-    setSearch("");
-    setCategory("Все");
-    setSort("");
+  const handleQueryChange = (value) => {
+    setQuery(value);
+    const next = new URLSearchParams(searchParams);
+    if (value.trim()) next.set("search", value);
+    else next.delete("search");
+    setSearchParams(next, { replace: true });
   };
+
+  const countLabel = useMemo(() => `${products.length} товаров`, [products.length]);
 
   return (
     <div className="page">
       <div className="section-header">
-        <h1>Каталог товаров</h1>
-        <span className="result-counter">Найдено: {products.length}</span>
+        <div>
+          <h1>Каталог Teplo</h1>
+          <p className="info-text">{countLabel}</p>
+        </div>
       </div>
 
-      <CatalogControls
-        search={search}
-        onSearchChange={setSearch}
-        category={category}
-        onCategoryChange={setCategory}
-        categories={categories}
-        sort={sort}
-        onSortChange={setSort}
-        onReset={handleReset}
-      />
+      <div className="catalog-toolbar">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => handleQueryChange(e.target.value)}
+          placeholder="Поиск по названию, категории или описанию..."
+          aria-label="Поиск в каталоге"
+        />
 
-      {loading && <p className="status-message">Загрузка каталога...</p>}
+        <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Категория">
+          {categories.map((cat) => (
+            <option key={cat} value={cat}>
+              {cat}
+            </option>
+          ))}
+        </select>
+
+        <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Сортировка">
+          <option value="default">По умолчанию</option>
+          <option value="price_asc">Сначала дешевле</option>
+          <option value="price_desc">Сначала дороже</option>
+        </select>
+
+        <label className="checkbox-inline">
+          <input
+            type="checkbox"
+            checked={onlyInStock}
+            onChange={(e) => setOnlyInStock(e.target.checked)}
+          />
+          Только в наличии
+        </label>
+      </div>
+
+      {loading && <p className="status-message">Загрузка товаров...</p>}
       {error && <p className="error-banner">{error}</p>}
       {!loading && !error && (
-        <ProductList products={products} onAddToCart={onAddToCart} />
+        <ProductList
+          products={products}
+          onAddToCart={onAddToCart}
+          onQuickView={onQuickView}
+          onToggleCompare={onToggleCompare}
+          onToggleFavorite={onToggleFavorite}
+          favorites={favorites}
+          compareItems={compareItems}
+        />
       )}
     </div>
   );

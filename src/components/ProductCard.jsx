@@ -1,19 +1,34 @@
 import { Link } from "react-router-dom";
-import { formatPrice } from "../utils/productUtils";
+import { formatPrice, getDiscountPercent } from "../utils/productUtils";
 
-export default function ProductCard({ product, onAddToCart }) {
+export default function ProductCard({
+  product,
+  onAddToCart,
+  onQuickView,
+  onToggleCompare,
+  onToggleFavorite,
+  isFavorite = false,
+  isCompared = false,
+}) {
+  const imageSrc = product.image
+    ? `${import.meta.env.BASE_URL}${product.image.replace(/^\//, "")}`
+    : "";
+
+  const discount = getDiscountPercent(product.price, product.oldPrice);
+
   return (
     <article className="product-card">
       {product.image && (
         <div className="product-thumb-wrap">
           <Link to={`/catalog/${product.id}`}>
             <img
-              src={product.image}
+              src={imageSrc}
               alt={product.title}
               className="product-thumb"
               loading="lazy"
             />
           </Link>
+          {discount && <span className="product-discount-badge">-{discount}%</span>}
         </div>
       )}
 
@@ -44,17 +59,48 @@ export default function ProductCard({ product, onAddToCart }) {
       </div>
 
       <div className="product-actions">
-        <Link to={`/catalog/${product.id}`} className="btn btn-secondary">
-          Подробнее
-        </Link>
+        {onQuickView ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => onQuickView(product)}
+          >
+            Быстрый просмотр
+          </button>
+        ) : (
+          <Link to={`/catalog/${product.id}`} className="btn btn-secondary btn-sm">
+            Подробнее
+          </Link>
+        )}
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-primary btn-sm"
           disabled={!product.inStock}
           onClick={() => onAddToCart(product)}
         >
           В корзину
         </button>
+        {onToggleCompare && (
+          <button
+            type="button"
+            className={`btn btn-secondary btn-sm ${isCompared ? "is-active" : ""}`}
+            onClick={() => onToggleCompare(product)}
+            aria-pressed={isCompared}
+          >
+            {isCompared ? "В сравнении" : "Сравнить"}
+          </button>
+        )}
+        {onToggleFavorite && (
+          <button
+            type="button"
+            className={`btn btn-secondary btn-sm ${isFavorite ? "is-active" : ""}`}
+            onClick={() => onToggleFavorite(product)}
+            aria-pressed={isFavorite}
+            aria-label={isFavorite ? "Убрать из избранного" : "Добавить в избранное"}
+          >
+            {isFavorite ? "♥" : "♡"}
+          </button>
+        )}
       </div>
     </article>
   );

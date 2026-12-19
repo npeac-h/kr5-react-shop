@@ -1,100 +1,84 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL?.trim() || "";
+const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 
-function applyClientFilters(list, { search = "", category = "Все", sort = "" } = {}) {
-  let result = [...list];
+export async function getProducts(filters = {}) {
+  const { search = "", category = "Все", inStock = false, sort = "default" } = filters;
 
-  if (category && category !== "Все") {
-    result = result.filter(
-      (item) => item.category.toLowerCase() === category.toLowerCase()
-    );
+  let items = [];
+  if (API_BASE) {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (category && category !== "Все") params.set("category", category);
+    if (inStock) params.set("inStock", "true");
+    if (sort && sort !== "default") params.set("sort", sort);
+
+    const res = await fetch(`${API_BASE}/api/products?${params.toString()}`);
+    if (!res.ok) throw new Error("Не удалось загрузить каталог с сервера");
+    items = await res.json();
+    return Array.isArray(items) ? items : [];
   }
 
-  if (search.trim()) {
-    const q = search.trim().toLowerCase();
-    result = result.filter((item) => item.title.toLowerCase().includes(q));
-  }
+  const res = await fetch(`${import.meta.env.BASE_URL}products.json`);
+  if (!res.ok) throw new Error("Не удалось загрузить локальный каталог");
+  items = await res.json();
+  if (!Array.isArray(items)) return [];
 
-  if (sort === "price-asc") {
-    result.sort((a, b) => a.price - b.price);
-  } else if (sort === "price-desc") {
-    result.sort((a, b) => b.price - a.price);
-  } else if (sort === "title-asc") {
-    result.sort((a, b) => a.title.localeCompare(b.title, "ru"));
-  }
+  const q = search.trim().toLowerCase();
+  const filtered = items.filter((p) => {
+    if (category && category !== "Все" && p.category !== category) return false;
+    if (inStock && !p.inStock) return false;
+    if (q) {
+      const text = `${p.title || ""} ${p.category || ""} ${p.description || ""}`.toLowerCase();
+      if (!text.includes(q)) return false;
+    }
+    return true;
+  });
 
-  return result;
+  if (sort === "price_asc") return [...filtered].sort((a, b) => a.price - b.price);
+  if (sort === "price_desc") return [...filtered].sort((a, b) => b.price - a.price);
+  return filtered;
 }
 
-export async function getProducts(params = {}) {
-  if (API_BASE_URL) {
-    try {
-      const qs = new URLSearchParams();
-      if (params.search) qs.set("search", params.search);
-      if (params.category && params.category !== "Все") qs.set("category", params.category);
-      if (params.sort) qs.set("sort", params.sort);
+export function calculateCartFallback({ items = [], promoCode = "", bundleDiscount = false }) {
+  const subtotal = items.reduce(
+    (sum, item) => sum + Math.max(0, Number(item.price) || 0) * Math.max(0, Number(item.quantity) || 0),
+    0
+  );
+  const bundle = bundleDiscount && subtotal > 0 ? Math.floor((subtotal * 10) / 100) : 0;
+  const normalizedPromo = promoCode.trim().toUpperCase();
+  const appliedPromo = normalizedPromo === "HOME10" && subtotal > 0 ? "HOME10" : "";
+  const promo = appliedPromo ? Math.floor(((subtotal - bundle) * 10) / 100) : 0;
 
-      const queryString = qs.toString();
-      const url = `${API_BASE_URL}/api/products${queryString ? `?${queryString}` : ""}`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
-    } catch {
-      // Fallback на локальный JSON, если Go-сервер не запущен
-    }
-  }
-
-  const res = await fetch("/products.json");
-  if (!res.ok) {
-    throw new Error("Не удалось загрузить каталог товаров");
-  }
-  const data = await res.json();
-  return applyClientFilters(data, params);
-}
-
-export async function getProductById(productId) {
-  const numericId = Number(productId);
-  if (!Number.isInteger(numericId) || numericId <= 0) {
-    return null;
-  }
-
-  if (API_BASE_URL) {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/products/${numericId}`);
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
-    } catch {
-      // Fallback на локальный JSON
-    }
-  }
-
-  const res = await fetch("/products.json");
-  if (!res.ok) {
-    throw new Error("Не удалось загрузить данные товара");
-  }
-  const data = await res.json();
-  return data.find((item) => Number(item.id) === numericId) || null;
-}
-
-export async function submitOrder(orderPayload) {
-  if (API_BASE_URL) {
-    const res = await fetch(`${API_BASE_URL}/api/orders`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(orderPayload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const err = new Error(data.error || "Ошибка при отправке заявки");
-      err.fields = data.fields || {};
-      throw err;
-    }
-    return data;
-  }
+  const discountedSubtotal = Math.max(0, subtotal - bundle - promo);
+  const freeDeliveryThreshold = 3000;
+  const freeDelivery = discountedSubtotal >= freeDeliveryThreshold || discountedSubtotal === 0;
+  const deliveryFee = freeDelivery ? 0 : 350;
+  const freeDeliveryLeft = freeDelivery ? 0 : freeDeliveryThreshold - discountedSubtotal;
 
   return {
-    id: Date.now(),
-    ...orderPayload,
-    createdAt: new Date().toISOString(),
+    subtotal,
+    bundleDiscount: bundle,
+    promoDiscount: promo,
+    deliveryFee,
+    freeDelivery,
+    freeDeliveryLeft,
+    total: discountedSubtotal + deliveryFee,
+    appliedPromo,
   };
+}
+
+export async function calculateCart(payload) {
+  if (!API_BASE) {
+    return calculateCartFallback(payload);
+  }
+  try {
+    const res = await fetch(`${API_BASE}/api/cart/calculate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error("Ошибка расчёта корзины");
+    return await res.json();
+  } catch {
+    return calculateCartFallback(payload);
+  }
 }

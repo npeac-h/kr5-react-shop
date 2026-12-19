@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { getProductById } from "../api/productsApi";
-import { formatPrice } from "../utils/productUtils";
+import { formatPrice, getDiscountPercent } from "../utils/productUtils";
+import useRecentlyViewed from "../hooks/useRecentlyViewed";
 
 export default function ProductPage({ onAddToCart }) {
   const { productId } = useParams();
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const { addViewed } = useRecentlyViewed();
 
   useEffect(() => {
     let active = true;
@@ -31,6 +33,12 @@ export default function ProductPage({ onAddToCart }) {
       active = false;
     };
   }, [productId]);
+
+  useEffect(() => {
+    if (product?.id) {
+      addViewed(product.id);
+    }
+  }, [product, addViewed]);
 
   if (loading) {
     return (
@@ -63,6 +71,12 @@ export default function ProductPage({ onAddToCart }) {
     );
   }
 
+  const imageSrc = product.image
+    ? `${import.meta.env.BASE_URL}${product.image.replace(/^\//, "")}`
+    : "";
+
+  const discount = getDiscountPercent(product.price, product.oldPrice);
+
   return (
     <div className="page">
       <Link to="/catalog" className="text-link back-link">
@@ -73,10 +87,15 @@ export default function ProductPage({ onAddToCart }) {
         {product.image && (
           <div className="product-detail-media">
             <img
-              src={product.image}
+              src={imageSrc}
               alt={product.title}
               className="product-detail-image"
             />
+            {discount && (
+              <span className="product-discount-badge product-discount-badge--detail">
+                -{discount}%
+              </span>
+            )}
           </div>
         )}
 

@@ -12,7 +12,7 @@ const initialForm = {
   agreed: false,
 };
 
-export default function OrderPage({ cartItems, onClearCart }) {
+export default function OrderPage({ cartItems, onClearCart, onOrderCreated }) {
   const [values, setValues] = useState(initialForm);
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
@@ -27,15 +27,13 @@ export default function OrderPage({ cartItems, onClearCart }) {
     setValues(nextValues);
 
     if (touched[name]) {
-      const nextErrors = validateOrderForm(nextValues);
-      setErrors(nextErrors);
+      setErrors(validateOrderForm(nextValues));
     }
   };
 
   const handleBlur = (e) => {
     const { name } = e.target;
-    const nextTouched = { ...touched, [name]: true };
-    setTouched(nextTouched);
+    setTouched((prev) => ({ ...prev, [name]: true }));
     setErrors(validateOrderForm(values));
   };
 
@@ -71,6 +69,7 @@ export default function OrderPage({ cartItems, onClearCart }) {
       };
       const result = await submitOrder(payload);
       setCreatedOrder(result);
+      onOrderCreated?.(result);
       setValues(initialForm);
       setTouched({});
       setErrors({});
@@ -87,10 +86,7 @@ export default function OrderPage({ cartItems, onClearCart }) {
     }
   };
 
-  const cartTotal = cartItems.reduce(
-    (sum, item) => sum + item.price * item.quantity,
-    0
-  );
+  const cartTotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
   return (
     <div className="page">
@@ -108,7 +104,9 @@ export default function OrderPage({ cartItems, onClearCart }) {
       {createdOrder && (
         <div className="success-banner" role="status">
           <strong>Заявка #{createdOrder.id} успешно отправлена!</strong>
-          <p>Имя: {createdOrder.customerName} · Телефон: {createdOrder.phone}</p>
+          <p>
+            Имя: {createdOrder.customerName} · Телефон: {createdOrder.phone}
+          </p>
         </div>
       )}
 
@@ -153,11 +151,11 @@ export default function OrderPage({ cartItems, onClearCart }) {
 
         <FormField
           id="comment"
-          label="Комментарий к заявке"
+          label="Комментарий к заявке (можно указать промокод HOME10)"
           as="textarea"
           rows={3}
           value={values.comment}
-          placeholder="Укажите удобное время звонка или пожелания"
+          placeholder="Укажите удобное время звонка или промокод"
           error={errors.comment}
           onChange={handleChange}
           onBlur={handleBlur}
